@@ -9,6 +9,9 @@ Publish the file with `php artisan vendor:publish --tag=aether-schema-config`, t
 | `audio_series_taxonomy` | A taxonomy handle | `audio_series` | The taxonomy that holds audio and podcast series. An entry's `series` field is read as a series only when it targets this taxonomy. An empty or non-string value falls back to the default. |
 | `multisite_settings_global_set` | A global set handle | `uams_multisite_settings` | The global set whose `schema_subject` and `schema_website` fields override the site defaults. An empty or non-string value falls back to the default. |
 | `schema_objects_collection` | A collection handle | `schema_objects` | The collection whose entries are the schema templates. An empty or non-string value falls back to the default. |
+| `subject_matter_collection` | A collection handle | `subject_matter` | The collection of subject matter entries. They have no route, so their `@id` is built from the path `/subject-matter/{slug}`. An empty or non-string value falls back to the default. |
+| `clinical_specializations_collection` | A collection handle | `clinical_specializations` | The collection of clinical specialization entries, whose `@id` is built from `/clinical-specializations/{slug}`. An empty or non-string value falls back to the default. |
+| `geographic_locations_taxonomy` | A taxonomy handle | `geographic_locations` | The taxonomy `schema_thing_refs` reads terms from when the call names none. An empty or non-string value falls back to the default. |
 
 ## Schema template settings
 
@@ -30,9 +33,63 @@ php artisan vendor:publish --tag=aether-schema-templates-config
 | `json_ld_cache.invalidate_entry_collections`, `.invalidate_global_set_handles`, `.invalidate_taxonomies` | `[]` | The handles whose saves invalidate the cache. |
 | `json_ld_cache.warm.*` | empty lists, `pages`, `/` | What cache warming requests. |
 
-The add-on does not yet read the invalidation lists or the warm settings; the listener and the warm command move later.
-
 Site defaults are read from `resources/addons/schema-templates.yaml`. Section and blueprint defaults are read from the `inject.schema_templates` block of the collection or taxonomy.
+
+## Control Panel screens
+
+Schema Templates, under Tools, edits the defaults cascade and works the JSON-LD cache. The navigation entry shows for a user who holds any of these permissions, in the Schema Templates group, and each screen needs its own.
+
+| Screen | Permission | What it does |
+| --- | --- | --- |
+| Site Defaults | `edit schema site defaults` | Turns schema output on or off and picks the subject, website, webpage and main content templates for the selected site. |
+| Section Defaults | `edit schema section defaults` | Does the same for a collection or taxonomy, for webpage and main content. |
+| Blueprint Defaults | `edit schema blueprint defaults` | Does the same for one blueprint of a collection or taxonomy. |
+| JSON-LD cache | `manage schema json ld cache` | Shows the cache state, and clears or warms it. |
+
+The pickers list the entries of the collection named by `schema_object.entries_collection`, or else `aether-schema.schema_objects_collection`.
+
+## Fieldtypes and blueprint
+
+| Fieldtype | What it stores |
+| --- | --- |
+| `schema_object` | A Schema.org object: its type, and the properties filled in for it. |
+| `schema_type` | One or more Schema.org types or enumeration members, picked by drilling down from starting types (`mode: chained`) or from a searchable list (`mode: single`). |
+
+The `schema_object` editor loads its property fields from the Control Panel route `POST schema-object/replicator-data`.
+
+The add-on serves the `schema_object` blueprint as the `schema_objects` collection's own, or that of the collection named by `aether-schema.schema_objects_collection`. It replaces the host's `resources/blueprints/collections/schema_objects/` directory: move any change made there, and any other blueprint of the collection, to `resources/blueprints/vendor/collections/schema_objects/`, then delete the directory. Saving the blueprint in the Control Panel writes an override to the same place, which wins.
+
+A dotted handle looks only in the host's blueprint directory, so code uses `Blueprint::in('collections/schema_objects')` or `Blueprint::find('collections.schema_objects::schema_object')`. Because the blueprint comes from an added directory, the Control Panel also lists it in a separate group of additional blueprints and does not delete it.
+
+Resolving a blueprint served this way needs the `statamic-blueprint-namespace-slash.patch` of [`UAMS-Web/patches-statamic-cms`](https://github.com/UAMS-Web/patches-statamic-cms) applied to the host's `statamic/cms`. Without it, listing the collection's blueprints or loading one of its entries' blueprints fails with "Undefined array key 0".
+
+The property picker for a referenced entry also names a query scope, `entries_by_schema_type_*`, and a validation rule, `entry_schema_type_in`, that the add-on does not ship. A host registers both. Without the scope the picker lists every entry of the collection, and without the rule saving a value picked there fails.
+
+The add-on merges its `schema_object` settings under the host's `config/schema_object.php`, one key at a time: a key the host sets replaces the add-on's value whole. To publish the file:
+
+```bash
+php artisan vendor:publish --tag=aether-schema-object-config
+```
+
+| Key | Default | What it sets |
+| --- | --- | --- |
+| `slot_type_roots` | `Person` and `Organization`, `WebSite`, `WebPage`, any | The root types offered for the subject, website, webpage and main content slots. |
+| `entries_collection` | unset | The collection whose entries a property can reference. Unset, it is the collection named by `aether-schema.schema_objects_collection`. |
+| `property_blacklist.general` | A list of property names | Properties hidden in the editor for every type. |
+| `property_blacklist.specific` | Lists keyed by type | Properties hidden in the editor for one type. |
+
+## JSON-LD cache
+
+Saving an entry, a global set, a global set's values or a term marks the output cache stale, so each page is built again, when its collection, global set or taxonomy is listed under `json_ld_cache.invalidate_entry_collections`, `.invalidate_global_set_handles` or `.invalidate_taxonomies`.
+
+A page that was served without current JSON-LD is kept out of Statamic's static cache. The add-on adds the middleware that does this to the `statamic.web` group.
+
+| Command | What it does |
+| --- | --- |
+| `schema-templates:clear-json-ld-cache` | Clears the output cache, previous copies included. |
+| `schema-templates:warm-json-ld-cache` | Requests each site's homepage and the pages the `json_ld_cache.warm` settings lead to, so their JSON-LD is built. `--site=` limits it to one site. An entry that redirects is not requested. |
+
+Warming treats an entry of the host's `people.collection` collection, `people` when that is not set, as a person.
 
 ## Tags
 
@@ -42,6 +99,11 @@ Site defaults are read from `resources/addons/schema-templates.yaml`. Section an
 | `schema_template_node` | `id`: one or more template entry ids, such as `a\|b`. Optional: `instance_index`, `enabled`, `type_override` | The JSON-LD node or nodes built from those templates, or a `{"@id": ...}` reference to a node already in the graph. |
 | `get_schema_slot` | `slot`: `subject`, `website`, `webpage` or `main_content`, also written `get_schema_slot:subject`. Optional: `full_id` | `#` followed by the entry id of the slot, or the full `@id` with `full_id="true"`. |
 | `schema_country` | `code`: one ISO 3166-1 code or an array of codes. Optional: `code_type`, `alpha2` by default | A schema.org `Country` object, or an array of them. Unknown codes are skipped. |
+| `schema_thing_from_relationship` | `mode`: `direct` (default), `secondary`, `tertiary` or `global`; `current_field`, `secondary_field`, `tertiary_field` and the other traversal, scope and limit parameters listed below; `schema_object`: the template entry id | A JSON array of nodes, one for each entry, term, asset or global set the field path reaches, each built from the template. |
+| `schema_thing_refs` | `field`; `mode`: `terms` (default), `entries`, `linked_entries` or `global`; `taxonomy`, `term_entries_field`, `term_limit`, `linked_entries_field`, `linked_limit`, `entry_limit`, `global`, `site` | A JSON array of `{"@id": ...}` references to schema template entries. |
+| `schema_subject_matter_keywords` | The field, scope and limit parameters of `schema_thing_from_relationship`. `mode` is `direct`, `secondary` or `tertiary`, and any other value reads as `direct`. `schema_object`, `merge_source_context` and `direct_term_data_equals_*` are not applied | A JSON array of keyword strings: the titles, alternate names and `same_as` URLs of what the same path reaches. |
+
+`schema_thing_from_relationship` also takes `secondary_context` (`globals`, `entries`, `assets` or `terms`), `secondary_scope`, `direct_scope`, `nested_scope`, `intermediate_scope`, `global_handle`, `global_field`, `merge_source_context`, `current_field_replicator`, `secondary_field_replicator` and `tertiary_field_replicator` with their `_relationship_field` forms, `current_limit`, `secondary_limit`, `direct_term_data_equals_field` and `direct_term_data_equals_value`. The tag's docblock in `src/Tags/SchemaThingFromRelationship.php` describes each one.
 
 ```antlers
 {{ schema_ld_json }}
@@ -49,7 +111,7 @@ Site defaults are read from `resources/addons/schema-templates.yaml`. Section an
 {{ schema_country code="US" }}
 ```
 
-Schema template entries call tags from content, where Statamic runs only the tags on its content allow list. The add-on adds `get_schema_slot`, `schema_country` and `schema_template_node` to `statamic.antlers.allowedContentTags`, keeping what the host lists there. Other content fields parsed as Antlers can then use them too. A host blocks one by listing its name followed by `:*`, such as `schema_template_node:*`, in `statamic.antlers.guardedContentTags`; the bare name does not match. `schema_template_node` builds a node from any entry that holds a `schema` value, published or not, so grant Antlers on a content field only to editors trusted with that.
+Schema template entries call tags from content, where Statamic runs only the tags on its content allow list. The add-on adds `get_schema_slot`, `schema_country`, `schema_template_node`, `schema_thing_from_relationship` and `schema_thing_refs` to `statamic.antlers.allowedContentTags`, keeping what the host lists there. Other content fields parsed as Antlers can then use them too. A host blocks one by listing its name followed by `:*`, such as `schema_template_node:*`, in `statamic.antlers.guardedContentTags`; the bare name does not match. `schema_template_node` builds a node from any entry that holds a `schema` value, published or not, so grant Antlers on a content field only to editors trusted with that. The relationship tags read what their field values, ids and handles point to. `schema_thing_from_relationship` can put the fields of any entry, asset, term or global set into the page, published or not, so treat Antlers on a content field as access to all of that content. `schema_subject_matter_keywords` is not added.
 
 ## Identifier mergers
 
@@ -66,6 +128,7 @@ The class implements `UAMSWeb\Aether\Shared\Contracts\SchemaIdentifierMergerInte
 
 | Contract | Method | Without a binding |
 | --- | --- | --- |
+| `UAMSWeb\Aether\Schema\Contracts\AssetPathIndex` | `containerForPath(string $path): ?string`, returning the handle of the asset container that holds a path | A relationship field that stores a bare path is matched to an asset only by the other lookups. |
 | `UAMSWeb\Aether\Schema\Contracts\OccupationOverview` | `overview(string $socCode): ?array`, returning `title` and optionally `description` | The O\*NET-SOC fragment carries the code and no name or description. |
 
 ## Example

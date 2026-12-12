@@ -3,6 +3,7 @@
 **Getting started**
 
 *   [Installation (README)](https://github.com/UAMS-Web/aether-schema#installation)
+*   [Host setup](Host-setup)
 *   [Walkthrough](Walkthrough)
 
 **Guides**
